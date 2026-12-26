@@ -1,6 +1,6 @@
 # Project Silicium UEFI：Nothing Phone (2)
 
-**简体中文** | [English](README_EN.md)
+**简体中文**
 
 Nothing Phone (2)（代号 **Pong**，SoC **SM8475**）的 UEFI 固件源码。本仓库包含 Mu-Silicium UEFI 工程和供 UniXNU 使用的 Pong 板级配置。
 
@@ -8,20 +8,10 @@ Nothing Phone (2)（代号 **Pong**，SoC **SM8475**）的 UEFI 固件源码。�
 
 Pong 平台使用 ARM64 和高通 SM8475 配置，显示缓冲区为 1080 × 2412，并使用 Pong 设备树。板级文件位于 `Platforms/Nothing/pongPkg`。UniXNU 与 DarwinBoot 的应用和驱动集成已加入 Pong 的 DSC/FDF 配置。
 
-仓库仅包含固件源码和构建脚本，不包含 Apple restore 组件或构建生成的固件、启动镜像。
-
 ## 资源
 
-- [构建说明](Building.md)
-- [Pong 状态](Status.md)
 - [UniXNU-pong](https://github.com/Chengdong-Yu/UniXNU-pong)
 - [UniXNU 文档](https://unixnu.com)
-
-## 常见问题
-
-### Pong 是否已支持？
-
-仓库包含 Pong 板级配置和 UEFI 镜像打包流程。已有开发启动记录显示设备进入 UniXNU 菜单并将控制权交给 DarwinBoot；这不代表所有操作系统或硬件功能均已支持。
 
 ### 如何构建 UEFI 固件？
 
@@ -43,8 +33,7 @@ python3 -m pip install -r pip-requirements.txt
 python3 build_uefi.py -d pong
 ```
 
-`scripts/build-bootimg.py` 可将固件卷和 Pong DTB 打包为 Android boot image v4 容器；该脚本不会向设备写入数据。
-
+`scripts/build-bootimg.py` 可将固件卷和 Pong DTB 打包为 Android boot image v4 容器
 ## 致谢
 
 本源码基于 [Project Silicium / Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium)、Project Mu，以及子模块所引用的 Qualcomm 和 ARM 平台包。Pong 硬件配置参考公开的 Mu-Silicium Pong 板级包和 Nothing SM8475 设备树。
