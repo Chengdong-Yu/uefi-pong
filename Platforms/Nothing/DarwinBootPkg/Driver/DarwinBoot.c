@@ -198,6 +198,8 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 }
 
 STATIC UINTN mAudioDmaOffset = MAX_UINTN;
+STATIC UINTN mModemMetadataOffset = MAX_UINTN;
+STATIC UINTN mRmtfsDmaOffset = MAX_UINTN;
 #define PONG_RAM_MAX 64
 #define PONG_RAM_WIRE_SIZE (32 + PONG_RAM_MAX * 16)
 STATIC UINTN mRamWireOffset = MAX_UINTN, mRamAllowedOffset = MAX_UINTN, mRamAllowedCount;
@@ -215,7 +217,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  Candidate;
   UINTN  TrustCandidate;
   UINTN  MemoryCandidate;
-  UINTN  AudioCandidate, RamCandidate, AllowedCandidate, AllowedCount;
+  UINTN  AudioCandidate, ModemCandidate, RmtfsCandidate, RamCandidate, AllowedCandidate, AllowedCount;
   CONST UINT8 *Name;
   UINTN  NameLength;
 
@@ -225,6 +227,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   TrustCandidate = MAX_UINTN;
   MemoryCandidate = MAX_UINTN;
   AudioCandidate = MAX_UINTN;
+  ModemCandidate = RmtfsCandidate = MAX_UINTN;
   RamCandidate = AllowedCandidate = MAX_UINTN; AllowedCount = 0;
   if ((Depth > 64) || (Size - *Offset < 8)) { return FALSE; }
   Properties = U32 (Data + *Offset);
@@ -264,6 +267,14 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
       if ((AudioCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
       AudioCandidate = *Offset;
     }
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "pong-modem-metadata") == 0) {
+      if ((ModemCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
+      ModemCandidate = *Offset;
+    }
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "pong-rmtfs-dma") == 0) {
+      if ((RmtfsCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
+      RmtfsCandidate = *Offset;
+    }
     if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "TrustCache") == 0) {
       if ((TrustCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
       TrustCandidate = *Offset;
@@ -291,6 +302,14 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   if (AudioCandidate != MAX_UINTN) {
     if ((Path != 1) || (mAudioDmaOffset != MAX_UINTN)) { return FALSE; }
     mAudioDmaOffset = AudioCandidate;
+  }
+  if (ModemCandidate != MAX_UINTN) {
+    if ((Path != 1) || (mModemMetadataOffset != MAX_UINTN)) { return FALSE; }
+    mModemMetadataOffset = ModemCandidate;
+  }
+  if (RmtfsCandidate != MAX_UINTN) {
+    if ((Path != 1) || (mRmtfsDmaOffset != MAX_UINTN)) { return FALSE; }
+    mRmtfsDmaOffset = RmtfsCandidate;
   }
   if (RamCandidate != MAX_UINTN || AllowedCandidate != MAX_UINTN) {
     if (Path != 1 || RamCandidate == MAX_UINTN || AllowedCandidate == MAX_UINTN) { return FALSE; }
@@ -624,6 +643,10 @@ Boot (
   KERNEL                          Kernel;
   EFI_PHYSICAL_ADDRESS            Address;
   EFI_PHYSICAL_ADDRESS            AudioAddress = 0;
+  EFI_PHYSICAL_ADDRESS            ModemMetaAlloc = 0;
+  EFI_PHYSICAL_ADDRESS            ModemMetaAddress = 0;
+  EFI_PHYSICAL_ADDRESS            RmtfsAlloc = 0;
+  EFI_PHYSICAL_ADDRESS            RmtfsAddress = 0;
   UINT64                          ArgsAddress;
   UINT64                          TreeAddress;
   UINT64                          Used;
@@ -703,6 +726,8 @@ Boot (
   RamdiskOffset = MAX_UINTN;
   TrustCacheOffset = MAX_UINTN;
   mAudioDmaOffset = MAX_UINTN;
+  mModemMetadataOffset = MAX_UINTN;
+  mRmtfsDmaOffset = MAX_UINTN;
   mRamWireOffset = mRamAllowedOffset = MAX_UINTN;
   mRamAllowedCount = 0;
   WindowSize = 0;
@@ -752,6 +777,28 @@ Boot (
       FlushRange (AudioAddress, 65536);
     }
   }
+  // Reserve 16 KiB-aligned low32 DMA windows for modem PAS metadata (64 KiB)
+  // and RMTFS (2.5 MiB). Extra 4 pages guarantee 16 KiB CPU page alignment.
+  if (mModemMetadataOffset != MAX_UINTN) {
+    ModemMetaAlloc = 0xffffffffULL;
+    Status = gBS->AllocatePages (AllocateMaxAddress, EfiReservedMemoryType, 20, &ModemMetaAlloc);
+    if (EFI_ERROR (Status)) { ModemMetaAlloc = ModemMetaAddress = 0; }
+    else {
+      ModemMetaAddress = ALIGN_VALUE (ModemMetaAlloc, SIZE_16KB);
+      ZeroMem ((VOID *)(UINTN)ModemMetaAddress, 0x10000);
+      FlushRange (ModemMetaAddress, 0x10000);
+    }
+  }
+  if (mRmtfsDmaOffset != MAX_UINTN) {
+    RmtfsAlloc = 0xffffffffULL;
+    Status = gBS->AllocatePages (AllocateMaxAddress, EfiReservedMemoryType, 644, &RmtfsAlloc);
+    if (EFI_ERROR (Status)) { RmtfsAlloc = RmtfsAddress = 0; }
+    else {
+      RmtfsAddress = ALIGN_VALUE (RmtfsAlloc, SIZE_16KB);
+      ZeroMem ((VOID *)(UINTN)RmtfsAddress, 0x280000);
+      FlushRange (RmtfsAddress, 0x280000);
+    }
+  }
   ArgsAddress = ALIGN_VALUE (Address + Kernel.End - Kernel.Base, SIZE_16KB);
   TreeAddress = ArgsAddress + EFI_PAGE_SIZE;
   RamdiskAddress = ALIGN_VALUE (TreeAddress + TreeSize, EFI_PAGE_SIZE);
@@ -792,6 +839,14 @@ Boot (
   if (mAudioDmaOffset != MAX_UINTN) {
     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mAudioDmaOffset), AudioAddress);
     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mAudioDmaOffset + 8), AudioAddress ? 65536 : 0);
+  }
+  if (mModemMetadataOffset != MAX_UINTN) {
+    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mModemMetadataOffset), ModemMetaAddress);
+    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mModemMetadataOffset + 8), ModemMetaAddress ? 0x10000 : 0);
+  }
+  if (mRmtfsDmaOffset != MAX_UINTN) {
+    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mRmtfsDmaOffset), RmtfsAddress);
+    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mRmtfsDmaOffset + 8), RmtfsAddress ? 0x280000 : 0);
   }
   if (Request->Ramdisk != NULL) {
     if (KeepPacked) { CopyMem ((VOID *)(UINTN)RamdiskAddress, Request->Ramdisk, Request->RamdiskSize); }
@@ -898,6 +953,8 @@ Fail:
     gBS->FreePages (Owned[Index].Start, EFI_SIZE_TO_PAGES (Owned[Index].Size));
   }
   if (AudioAddress != 0) { gBS->FreePages (AudioAddress, 16); }
+  if (ModemMetaAlloc != 0) { gBS->FreePages (ModemMetaAlloc, 20); }
+  if (RmtfsAlloc != 0) { gBS->FreePages (RmtfsAlloc, 644); }
   if (Address != 0) { gBS->FreePages (Address, EFI_SIZE_TO_PAGES (WindowSize)); }
   Print (L"DARWINBOOT: boot refused: %r; firmware retained\n", Status);
   return Status;
