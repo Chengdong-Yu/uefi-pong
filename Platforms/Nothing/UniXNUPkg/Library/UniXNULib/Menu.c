@@ -154,6 +154,28 @@ UniXNUMenuRun (
     return Config->DefaultIndex;
   }
 
+  //
+  // Drain buffered keystrokes before listening (SimpleTextInOutSerial Reset
+  // is a no-op), and absorb brief boot-transition button/UART bounce when
+  // starting with an auto-boot countdown.
+  //
+  if (gST->ConIn != NULL) {
+    UINTN  Drained;
+
+    for (Drained = 0; Drained < 128 && !EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key)); Drained++) {
+      UniXNULog ("menu: drained initial key scan=0x%x char=0x%x", Key.ScanCode, Key.UnicodeChar);
+    }
+    if (Countdown) {
+      gBS->Stall (300000);
+      for (Drained = 0; Drained < 128 && !EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key)); Drained++) {
+        UniXNULog ("menu: drained settle key scan=0x%x char=0x%x", Key.ScanCode, Key.UnicodeChar);
+      }
+      if (Drained == 128) {
+        UniXNULog ("menu: settle key drain hit limit");
+      }
+    }
+  }
+
   Status = gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &Timer);
   if (EFI_ERROR (Status)) {
     return Config->DefaultIndex;
@@ -206,11 +228,22 @@ UniXNUMenuRun (
         continue;
       }
 
+      if ((Key.ScanCode == SCAN_NULL) && (Key.UnicodeChar == 0)) {
+        UniXNULog ("menu: ignored empty key event");
+        continue;
+      }
+
       if (!UserActive) {
         //
         // The first key takes over: no more countdown or rotation, and the
         // highlight returns to the default before the key applies.
         //
+        UniXNULog (
+          "menu: key took over scan=0x%x char=0x%x default=%u",
+          Key.ScanCode,
+          Key.UnicodeChar,
+          (UINT32)Config->DefaultIndex
+          );
         UserActive  = TRUE;
         RemainingMs = -1;
         Selected    = Config->DefaultIndex;
